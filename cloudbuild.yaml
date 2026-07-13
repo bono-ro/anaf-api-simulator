@@ -1,0 +1,56 @@
+# Cloud Build pipeline for the bono-ro fork of anaf-api-simulator.
+#
+# Why this exists: the upstream project (aperta-sync/anaf-api-simulator)
+# publishes images to GHCR, but our Cloud Run deploy must not depend on an
+# external org's registry or repo staying available. This fork + pipeline
+# builds from source into our own Artifact Registry and deploys to Cloud Run
+# in bono-auth — zero external dependencies at deploy time.
+#
+# Triggers:
+#   Auto: Cloud Build trigger `anaf-api-simulator-deploy-main` fires on every
+#   push to `^main$`. Trigger setup lives in the Cloud Console, NOT in this
+#   repo (same convention as superbono / crg-mcp).
+#
+# Syncing upstream: pull upstream/main into main and push — the trigger
+# rebuilds and redeploys automatically.
+#
+# Runtime config (port, env vars, max-instances=1 for the in-memory store)
+# lives on the Cloud Run service itself and persists across revisions; the
+# deploy step below only swaps the image.
+
+substitutions:
+  _IMAGE: europe-west1-docker.pkg.dev/bono-auth/cloud-run-source-deploy/anaf-api-simulator
+
+steps:
+  # Dockerfile uses `# syntax=docker/dockerfile:1.7` + cache mounts, so
+  # BuildKit must be enabled explicitly (Cloud Build's docker defaults to off).
+  - name: gcr.io/cloud-builders/docker
+    id: build
+    env:
+      - 'DOCKER_BUILDKIT=1'
+    args:
+      - build
+      - '-t'
+      - '${_IMAGE}:${COMMIT_SHA}'
+      - '-t'
+      - '${_IMAGE}:latest'
+      - .
+
+  - name: gcr.io/cloud-builders/docker
+    id: push
+    args: ['push', '--all-tags', '${_IMAGE}']
+
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    id: deploy
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - anaf-api-simulator
+      - '--image=${_IMAGE}:${COMMIT_SHA}'
+      - '--region=europe-west1'
+      - '--project=bono-auth'
+
+timeout: 1200s
+options:
+  logging: CLOUD_LOGGING_ONLY
