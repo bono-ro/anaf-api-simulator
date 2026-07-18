@@ -28,7 +28,7 @@
     "@nestjs/schedule": "^6.0.0",
     "@nestjs/serve-static": "^5.0.0",
     "@nestjs/swagger": "^11.2.7",
-    "adm-zip": "^0.5.17",
+    "adm-zip": "^0.6.0",
     "axios": "^1.15.0",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.14.3",
