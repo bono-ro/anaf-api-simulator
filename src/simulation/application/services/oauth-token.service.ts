@@ -10,10 +10,21 @@ interface OAuthTokenSession {
   refreshToken: string;
   scope: string;
   expiresAtUnixMs: number;
+  refreshExpiresAtUnixMs: number;
 }
 
+/**
+ * Persisted session shape. Older state snapshots predate the dedicated
+ * refresh-token expiry, so the field is optional when reading state back.
+ */
+type PersistedOAuthTokenSession = Omit<
+  OAuthTokenSession,
+  'refreshExpiresAtUnixMs'
+> &
+  Partial<Pick<OAuthTokenSession, 'refreshExpiresAtUnixMs'>>;
+
 interface OAuthTokenState {
-  sessions: OAuthTokenSession[];
+  sessions: PersistedOAuthTokenSession[];
 }
 
 export interface AccessTokenValidationResult {
@@ -36,6 +47,7 @@ export class OAuthTokenService {
   private readonly refreshTokenSessions = new Map<string, OAuthTokenSession>();
 
   private readonly expiresInSeconds = 3600;
+  private readonly refreshExpiresInSeconds = this.resolveRefreshTtlSeconds();
   private readonly defaultScope = 'efactura vat';
   private readonly redisStateKey = 'anaf:mock:oauth:token-sessions';
   private stateHydrated = false;
@@ -89,6 +101,14 @@ export class OAuthTokenService {
 
     const existing = this.refreshTokenSessions.get(refreshToken.trim());
     if (!existing || existing.clientId !== clientId.trim()) {
+      return undefined;
+    }
+
+    // Defense in depth: purge already drops expired sessions, but never honor
+    // a refresh token past its own lifetime even if it survived in the map.
+    if (existing.refreshExpiresAtUnixMs <= Date.now()) {
+      this.refreshTokenSessions.delete(existing.refreshToken);
+      this.accessTokenSessions.delete(existing.accessToken);
       return undefined;
     }
 
@@ -184,6 +204,8 @@ export class OAuthTokenService {
   ): OAuthTokenSession {
     const issuedAtUnixMs = Date.now();
     const expiresAtUnixMs = issuedAtUnixMs + this.expiresInSeconds * 1000;
+    const refreshExpiresAtUnixMs =
+      issuedAtUnixMs + this.refreshExpiresInSeconds * 1000;
     const normalizedClientId = clientId.trim();
     const normalizedIdentityId = identityId.trim();
 
@@ -199,7 +221,33 @@ export class OAuthTokenService {
       refreshToken: `refresh_${randomBytes(24).toString('base64url')}`,
       scope: this.defaultScope,
       expiresAtUnixMs,
+      refreshExpiresAtUnixMs,
     };
+  }
+
+  /**
+   * Resolves the refresh token lifetime in seconds.
+   *
+   * Defaults to 365 days to mirror real ANAF refresh tokens, which outlive
+   * access tokens by far. Overridable via ANAF_OAUTH_REFRESH_TOKEN_TTL_SECONDS;
+   * invalid values fall back to the default.
+   *
+   * @returns Refresh token lifetime in seconds.
+   */
+  private resolveRefreshTtlSeconds(): number {
+    const defaultRefreshTtlSeconds = 365 * 24 * 60 * 60;
+
+    const configured = process.env.ANAF_OAUTH_REFRESH_TOKEN_TTL_SECONDS?.trim();
+    if (!configured) {
+      return defaultRefreshTtlSeconds;
+    }
+
+    const parsed = Number(configured);
+    if (!Number.isInteger(parsed) || parsed <= 0) {
+      return defaultRefreshTtlSeconds;
+    }
+
+    return parsed;
   }
 
   /**
@@ -305,13 +353,29 @@ export class OAuthTokenService {
       this.redisStateKey,
     );
     const sessions = state?.sessions ?? [];
+    const now = Date.now();
 
     for (const session of sessions) {
-      this.accessTokenSessions.set(session.accessToken, session);
-      this.refreshTokenSessions.set(session.refreshToken, session);
-    }
+      // Backward compatibility: state persisted before refreshExpiresAtUnixMs
+      // existed lacks the field — reconstruct issuedAt from the access expiry
+      // and grant the full refresh TTL from that moment.
+      const restored: OAuthTokenSession = {
+        ...session,
+        refreshExpiresAtUnixMs:
+          session.refreshExpiresAtUnixMs ??
+          session.expiresAtUnixMs -
+            this.expiresInSeconds * 1000 +
+            this.refreshExpiresInSeconds * 1000,
+      };
 
-    await this.purgeExpiredSessions();
+      if (restored.refreshExpiresAtUnixMs > now) {
+        this.refreshTokenSessions.set(restored.refreshToken, restored);
+      }
+
+      if (restored.expiresAtUnixMs > now) {
+        this.accessTokenSessions.set(restored.accessToken, restored);
+      }
+    }
   }
 
   /**
@@ -322,8 +386,10 @@ export class OAuthTokenService {
       return;
     }
 
+    // The refresh map is the superset: sessions with an expired access token
+    // but a still-valid refresh token live only there.
     const state: OAuthTokenState = {
-      sessions: Array.from(this.accessTokenSessions.values()),
+      sessions: Array.from(this.refreshTokenSessions.values()),
     };
 
     await this.controlStateStore.writeJson(this.redisStateKey, state);
@@ -331,15 +397,27 @@ export class OAuthTokenService {
 
   /**
    * Purges expired access and refresh sessions.
+   *
+   * Access-token expiry only invalidates the access token; the refresh token
+   * keeps its own, much longer lifetime so it can still mint new pairs.
    */
   private async purgeExpiredSessions(): Promise<void> {
     const now = Date.now();
     let removed = false;
 
+    // Drop expired access tokens while keeping their refresh tokens alive.
     for (const [accessToken, session] of this.accessTokenSessions.entries()) {
       if (session.expiresAtUnixMs <= now) {
         this.accessTokenSessions.delete(accessToken);
-        this.refreshTokenSessions.delete(session.refreshToken);
+        removed = true;
+      }
+    }
+
+    // Drop fully expired sessions once the refresh token lifetime elapses.
+    for (const [refreshToken, session] of this.refreshTokenSessions.entries()) {
+      if (session.refreshExpiresAtUnixMs <= now) {
+        this.refreshTokenSessions.delete(refreshToken);
+        this.accessTokenSessions.delete(session.accessToken);
         removed = true;
       }
     }
