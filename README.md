@@ -186,14 +186,15 @@ The server behavior is controlled by environment variables. These can be set in 
 
 ### Simulation Settings
 
-| Variable                     | Default | Description                                                                |
-| :--------------------------- | :------ | :------------------------------------------------------------------------- |
-| `ANAF_MOCK_LATENCY_MS`       | `200`   | Artificial delay (ms) for every API response.                              |
-| `ANAF_MOCK_ERROR_RATE`       | `0`     | Probability (0-100) of random 500/504 failures.                            |
-| `ANAF_MOCK_RATE_LIMIT_MODE`  | `off`   | Throttle strategy: `off`, `deterministic`, or `windowed`.                  |
-| `ANAF_MOCK_STRICT_OWNERSHIP` | `true`  | When enabled, OAuth tokens must "own" the target CIF to download invoices. |
-| `ANAF_MOCK_STRICT_VAT`       | `false` | When enabled, only explicitly seeded companies are found.                  |
-| `ANAF_MOCK_AUTO_TRAFFIC`     | `false` | Automatically generates random invoices every minute.                      |
+| Variable                               | Default    | Description                                                                                                                                                                   |
+| :------------------------------------- | :--------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ANAF_MOCK_LATENCY_MS`                 | `200`      | Artificial delay (ms) for every API response.                                                                                                                                 |
+| `ANAF_MOCK_ERROR_RATE`                 | `0`        | Probability (0-100) of random 500/504 failures.                                                                                                                               |
+| `ANAF_MOCK_RATE_LIMIT_MODE`            | `off`      | Throttle strategy: `off`, `deterministic`, or `windowed`.                                                                                                                     |
+| `ANAF_MOCK_STRICT_OWNERSHIP`           | `true`     | When enabled, OAuth tokens must "own" the target CIF to download invoices.                                                                                                    |
+| `ANAF_MOCK_STRICT_VAT`                 | `false`    | When enabled, only explicitly seeded companies are found.                                                                                                                     |
+| `ANAF_MOCK_AUTO_TRAFFIC`               | `false`    | Automatically generates random invoices every minute.                                                                                                                         |
+| `ANAF_OAUTH_REFRESH_TOKEN_TTL_SECONDS` | `31536000` | OAuth refresh token lifetime in seconds (default 365 days, mirroring real ANAF). Access tokens stay short-lived (1 hour), a deliberate mock convenience for fast test cycles. |
 
 ### Redis Settings (Required if store is `redis`)
 
