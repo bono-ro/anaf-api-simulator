@@ -35,7 +35,7 @@
     "dotenv": "^17.4.2",
     "fast-xml-parser": "^5.5.0",
     "ioredis": "^5.4.1",
-    "nanoid": "^3.3.4",
+    "nanoid": "^3.3.17",
     "oxide.ts": "^1.1.0",
     "reflect-metadata": "^0.1.13",
     "rxjs": "^7.2.0",
